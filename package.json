@@ -1,0 +1,47 @@
+{
+  "name": "stream-delta-merge",
+  "version": "0.1.0",
+  "description": "Assemble streamed text and tool call deltas from mixed provider dialects into one message, refusing to fuse two tool calls that share an index.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nradawg/stream-delta-merge.git"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepack": "npm run build",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "streaming",
+    "sse",
+    "tool-calls",
+    "llm",
+    "deltas",
+    "openai",
+    "anthropic"
+  ],
+  "author": "Nick Raddon",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.2",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  }
+}
