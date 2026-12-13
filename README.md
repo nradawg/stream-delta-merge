@@ -17,7 +17,7 @@ Already have parsed chunks, or a stream that mixes shapes because it passes thro
 ```ts
 import { assembleDeltas, MessageAssembler } from 'stream-delta-merge';
 
-const message = assembleDeltas(chunks);            // openai, anthropic, gemini shapes
+const message = assembleDeltas(chunks);            // openai chat, openai responses, anthropic, gemini shapes
 const pinned = assembleDeltas(chunks, { dialect: 'openai' });  // reject anything else
 
 const assembler = new MessageAssembler();
@@ -98,6 +98,10 @@ That produces U+FFFD replacement characters where the character was, and nothing
 
 Event frames get the same treatment. A single server sent event is often split across several network chunks, so frames are buffered and dispatched on the blank line that terminates them, never per chunk.
 
+### OpenAI Responses stream events
+
+Events whose `type` starts with `response.` are read as the `openai-responses` dialect. The slot is `output_index`, the call id is the `call_id` on `response.output_item.added`, arguments come from `response.function_call_arguments.delta`, and the `.done` events are ignored because they repeat what the deltas already delivered. `finishReason` is the response `status`, or `incomplete_details.reason` when the response is incomplete.
+
 ## Known limitations
 
 **Nothing here validates arguments against a tool schema.** Assembly guarantees the argument text is one complete JSON object from one call. Whether the object has the right fields is a separate concern.
@@ -116,7 +120,7 @@ Event frames get the same treatment. A single server sent event is often split a
 
 ```bash
 npm install
-npm test   # 88 tests: index reuse, identity resolution, split characters, frame boundaries
+npm test   # 96 tests: index reuse, identity resolution, split characters, frame boundaries
 ```
 
 The naive accumulators are implemented in the test file alongside the real one, so the tests assert what each of them gets wrong on the same input.
