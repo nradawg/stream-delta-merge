@@ -2,7 +2,7 @@ import { DeltaMergeError, fail } from './errors.js';
 import { ByteDecoder, SseFrameReader } from './decode.js';
 import { JsonObjectScanner, beginsNewValue, isAllWhitespace } from './scan.js';
 
-export type Dialect = 'openai' | 'anthropic' | 'gemini';
+export type Dialect = 'openai' | 'anthropic' | 'gemini' | 'openai-responses';
 
 export interface AssembledToolCall {
   /** The provider call id, or null when the dialect never sends one. */
@@ -85,6 +85,7 @@ export function detectDialect(chunk: unknown): Dialect {
   if (Array.isArray(chunk['candidates'])) matches.push('gemini');
   const type = chunk['type'];
   if (typeof type === 'string' && ANTHROPIC_TYPES.has(type)) matches.push('anthropic');
+  if (typeof type === 'string' && type.startsWith('response.')) matches.push('openai-responses');
 
   const first = matches[0];
   if (matches.length === 1 && first !== undefined) return first;
@@ -209,6 +210,75 @@ function normalizeAnthropic(chunk: Record<string, unknown>): Event[] {
   return events;
 }
 
+/**
+ * OpenAI Responses stream events. The slot is output_index, which numbers
+ * output items (messages, reasoning, function calls), so like the anthropic
+ * dialect an item opened as something other than a function call is remembered
+ * as a non tool slot. The call id comes from output_item.added; the argument
+ * deltas carry only item_id, which is a different identifier, so it is not
+ * used as the call id.
+ */
+function normalizeResponses(chunk: Record<string, unknown>): Event[] {
+  const events: Event[] = [];
+  const type = chunk['type'] as string;
+
+  if (type === 'response.output_text.delta') {
+    const text = chunk['delta'];
+    if (typeof text === 'string' && text.length > 0) events.push({ kind: 'text', text });
+    return events;
+  }
+
+  if (type === 'response.output_item.added' || type === 'response.function_call_arguments.delta') {
+    const index = chunk['output_index'];
+    if (typeof index !== 'number') {
+      fail('malformed_chunk', `An openai-responses ${type} event arrived without a numeric output_index. The output_index is what ties argument fragments to their function call item, and attaching the fragment to the most recent item would move arguments between calls. Log the raw frame and treat the response as failed.`);
+    }
+    if (type === 'response.output_item.added') {
+      const item = chunk['item'];
+      const itemRecord = isRecord(item) ? item : null;
+      events.push({
+        kind: 'open',
+        slot: index,
+        id: itemRecord ? nonEmptyString(itemRecord['call_id']) : null,
+        name: itemRecord ? nonEmptyString(itemRecord['name']) : null,
+        isTool: itemRecord !== null && itemRecord['type'] === 'function_call',
+      });
+      return events;
+    }
+    const fragment = chunk['delta'];
+    events.push({
+      kind: 'args',
+      slot: index,
+      id: null,
+      name: null,
+      fragment: typeof fragment === 'string' ? fragment : '',
+    });
+    return events;
+  }
+
+  if (type === 'response.output_item.done') {
+    const index = chunk['output_index'];
+    if (typeof index === 'number') events.push({ kind: 'close', slot: index });
+    return events;
+  }
+
+  if (type === 'response.completed' || type === 'response.incomplete' || type === 'response.failed') {
+    const response = chunk['response'];
+    if (isRecord(response)) {
+      const details = response['incomplete_details'];
+      const reason = isRecord(details) ? nonEmptyString(details['reason']) : null;
+      const status = nonEmptyString(response['status']);
+      events.push({ kind: 'finish', reason: reason ?? status });
+    }
+    return events;
+  }
+
+  // function_call_arguments.done and output_text.done repeat content already
+  // delivered as deltas. Reasoning, refusal and lifecycle events are not part
+  // of the assembled message.
+  return events;
+}
+
 function normalizeGemini(chunk: Record<string, unknown>): Event[] {
   const events: Event[] = [];
   const candidates = chunk['candidates'] as unknown[];
@@ -307,7 +377,9 @@ export class MessageAssembler {
         ? normalizeOpenAI(record)
         : dialect === 'anthropic'
           ? normalizeAnthropic(record)
-          : normalizeGemini(record);
+          : dialect === 'openai-responses'
+            ? normalizeResponses(record)
+            : normalizeGemini(record);
     for (const event of events) this.apply(dialect, event);
   }
 
